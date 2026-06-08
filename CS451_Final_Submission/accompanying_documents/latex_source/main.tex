@@ -1,0 +1,465 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[none]{hyphenat}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  citecolor=blue,
+  urlcolor=blue
+}
+\Urlmuskip=0mu plus 1mu\relax
+
+\lstdefinestyle{commandstyle}{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  backgroundcolor=\color{gray!6}
+}
+\lstset{style=commandstyle}
+
+\sloppy
+\setlength{\emergencystretch}{3em}
+\newcommand{\code}[1]{\mbox{\texttt{\detokenize{#1}}}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\projecttitle}{AI Agents for Automated System Vulnerability Scanning}
+
+\title{\projecttitle\\[0.5em]
+\large CS451 Computer Security\\
+Final Project -- Spring 2026}
+\author{Trinh Quang Trung \and Nguyen Xuan Viet Anh \and Nguyen Cong Nghia}
+\date{}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{1.0cm}
+  {\large Hanoi University of Science and Technology\par}
+  {\large Faculty of Mathematics and Informatics\par}
+  {\large Troy Program\par}
+  \vspace{1.3cm}
+  {\LARGE \textbf{\projecttitle}\par}
+  \vspace{0.9cm}
+  {\large CS451 Computer Security\par}
+  {\large Final Project -- Spring 2026\par}
+  \vspace{0.8cm}
+  {\large Topic: AI Agents for automated system vulnerability scanning\par}
+  \vspace{0.5cm}
+  {\large Repository: Automated-Vulnerability-Scanning-with-Agentic-AI\par}
+  \vspace{0.5cm}
+  {\large Group size: maximum 3 students\par}
+  \vfill
+  {\large Instructor: Tran Anh Tu\par}
+  \vspace{0.5cm}
+  {\large Authors: Trinh Quang Trung, Nguyen Xuan Viet Anh, Nguyen Cong Nghia\par}
+  \vspace{1cm}
+  {\large \today\par}
+\end{titlepage}
+
+\begin{abstract}
+This report presents a source-grounded analysis of a \mbox{proof-of-concept} system for automated vulnerability scanning with multiple AI agents. The project coordinates specialized agents for strategy generation, strategy review, command execution or dry-run, output review, error handling, and report generation. The current implementation adds minimal safety guardrails for classroom demonstration, including environment-based configuration, target validation, command allowlisting, \mbox{dangerous-command} rejection, dry-run mode, human approval, command timeouts, and safety event logging. The project is intended only for authorized local or lab-based scanning. It does not implement sandbox isolation, exploit execution, CVE enrichment, or guaranteed vulnerability validation. The central security lesson is that AI-driven command generation can assist scanning workflows, but command execution must be constrained by strict guardrails and human oversight.
+\end{abstract}
+
+\tableofcontents
+\listoffigures
+\listoftables
+\newpage
+
+\section{Introduction}
+Vulnerability scanning is rarely a fully automatic process. Even when tools can collect service banners, perform web checks, or run version detection, a security analyst still has to define scope, choose tools, execute commands, interpret output, decide whether more evidence is needed, and write a final report. Traditional scanners reduce manual effort, but they still depend on human interpretation and next-step decisions when the assessment goal is contextual or when scan output is incomplete. Tools and testing guides such as Nmap and the OWASP Web Security Testing Guide provide established scanning and testing workflows, but they do not remove the need for scope control and analyst review \cite{nmap_reference,owasp_wstg}.
+
+This project explores a multi-agent AI approach to automate parts of vulnerability scanning. The implementation uses separate agents to generate a strategy, review that strategy, apply command execution logic, monitor output, handle errors, review results, and generate a findings report. The project is educational and \mbox{proof-of-concept} in nature, and the implementation is grounded in the local repository source and README \cite{project_repo}. It is intended only for authorized local, private lab, or explicitly approved security assessment environments.
+
+The report focuses on the current source implementation and the safety guardrails added for classroom demonstration. It does not claim that the system is production-ready, sandboxed, or capable of replacing established vulnerability scanners or human penetration testers.
+
+\section{Project Objectives}
+The project objectives are:
+\begin{itemize}[leftmargin=*]
+  \item Automate strategy generation from a natural-language scan description.
+  \item Coordinate multiple AI agents with separate roles.
+  \item Execute or dry-run approved scanner commands against authorized targets.
+  \item Log agent outputs, command decisions, safety status, and runtime findings.
+  \item Generate a final Markdown findings report.
+  \item Add minimal safety guardrails that make the project suitable for a dry-run classroom demonstration.
+\end{itemize}
+
+\section{Current System Overview}
+\subsection{Current Implementation}
+The current project is a Python \mbox{proof-of-concept}. The file \code{main.py} is the orchestration entrypoint. It reads runtime configuration from environment variables, validates the target, initializes a timestamped JSON log under \code{Logs/}, creates the six agents, controls the scan loop, writes \code{findings.json}, and saves the final generated report as \code{findings_report.md}.
+
+The file \code{agent.py} defines the base \code{Agent} class. This class creates the OpenAI client, stores per-recipient chat history, formats console output, and appends agent output into the JSON log when a log path is provided. The use of OpenAI-backed agents follows the general API model documented by OpenAI \cite{openai_docs}. The directory \code{Agents/} contains the specialized agent implementations.
+
+The file \code{safety.py} is the Phase 2 safety layer. It validates targets, parses safety-related environment variables, evaluates generated commands, blocks dangerous patterns, rejects public target references inside commands, and logs command safety events.
+
+The file \code{.env.example} documents safe demo defaults. Runtime configuration uses \code{OPENAI_API_KEY}, \code{TARGET_IP}, \code{SCAN_DESCRIPTION}, \code{DRY_RUN}, \code{HUMAN_APPROVAL}, and \code{COMMAND_TIMEOUT_SECONDS}. Python package dependencies are listed in \code{requirements.txt}.
+
+\begin{table}[H]
+\centering
+\caption{Current implementation components}
+\label{tab:components}
+\begin{tabular}{L{0.25\linewidth}L{0.65\linewidth}}
+\toprule
+\textbf{Component} & \textbf{Role} \\
+\midrule
+\code{main.py} & Orchestrates configuration, target validation, logging, agent creation, scan loop, findings storage, and report saving. \\
+\code{agent.py} & Provides the OpenAI-backed base agent abstraction and log append behavior. \\
+\code{Agents/*.py} & Contains specialized agents for strategy generation, review, execution, monitoring, error handling, and reporting. \\
+\code{safety.py} & Implements minimal target and command policy guardrails for demo readiness. \\
+\code{Logs/} & Stores timestamped JSON logs generated at runtime. \\
+\code{findings.json} & Stores intermediate structured scan findings before report generation. \\
+\code{findings_report.md} & Stores the final generated Markdown findings report. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Multi-Agent Architecture}
+The architecture uses six specialized agents, all extending the base \code{Agent} class. The role split is consistent with the broader idea that multi-agent LLM systems can decompose tasks into specialized responsibilities \cite{chen2023agentverse,quan2023communicative}:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Ammar}: generates the initial scanning strategy and possible command input when needed.
+  \item \textbf{Hassan}: reviews the strategy, command output, and final report.
+  \item \textbf{Kofahi}: handles command errors and suggests fix commands.
+  \item \textbf{Rakan}: monitors execution output and detects whether additional input is needed.
+  \item \textbf{Salah}: executes or dry-runs commands after safety checks.
+  \item \textbf{Sajed}: generates the final findings report from \code{findings.json}.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  x=1cm,
+  y=1cm,
+  every node/.style={font=\scriptsize},
+  box/.style={draw, rounded corners, align=center, text width=2.35cm, minimum height=0.78cm, fill=blue!6},
+  agent/.style={draw, rounded corners, align=center, text width=2.35cm, minimum height=0.78cm, fill=cyan!8},
+  gate/.style={draw, rounded corners, align=center, text width=2.45cm, minimum height=0.88cm, fill=yellow!15},
+  data/.style={draw, rounded corners, align=center, text width=2.85cm, minimum height=0.78cm, fill=green!8},
+  arrow/.style={-{Latex[length=2mm]}, thick},
+  auxarrow/.style={-{Latex[length=2mm]}, thick, dashed}
+]
+\node[box]   (analyst) at (0,0) {Security\\Analyst};
+\node[box]   (main)    at (3.3,0) {\texttt{main.py}\\Orchestrator};
+\node[gate]  (target)  at (6.8,0) {\texttt{safety.py}\\Target\\Validation};
+\node[agent] (ammar)   at (10.2,0) {Ammar\\Strategy Agent};
+\node[agent] (hassan)  at (13.4,0) {Hassan\\Reviewer};
+
+\node[agent] (salah)   at (6.8,-2.2) {Salah\\Execution Agent};
+\node[agent] (kofahi)  at (10.2,-1.7) {Kofahi\\Error Handler};
+\node[agent] (rakan)   at (10.2,-2.9) {Rakan\\Output Monitor};
+
+\node[gate]  (policy)  at (3.3,-4.3) {\texttt{safety.py}\\Command\\Policy};
+\node[box]   (cmd)     at (6.8,-4.3) {Command\\Execution /\\Dry Run};
+\node[data]  (logs)    at (10.2,-4.3) {\texttt{Logs/}};
+
+\node[data]  (findings) at (3.3,-6.6) {\texttt{findings.json}};
+\node[agent] (sajed)    at (6.8,-6.6) {Sajed\\Report Generator};
+\node[data]  (report)   at (10.2,-6.6) {\texttt{findings\_report.md}};
+
+\draw[arrow] (analyst) -- (main);
+\draw[arrow] (main) -- (target);
+\draw[arrow] (target) -- (ammar);
+\draw[arrow] (ammar) -- (hassan);
+\draw[arrow] (hassan.south) |- (salah.east);
+
+\draw[arrow] (salah) -- (policy);
+\draw[arrow] (policy) -- (cmd);
+\draw[arrow] (cmd) -- (logs);
+
+\draw[auxarrow] (salah) -- (kofahi);
+\draw[auxarrow] (salah) -- (rakan);
+\draw[arrow] (hassan.east) -- ++(0.8,0) -- ++(0,-5.2) -| (findings.north);
+\draw[arrow] (findings) -- (sajed);
+\draw[arrow] (sajed) -- (report);
+\end{tikzpicture}}
+\caption{System architecture showing the orchestrator, six agents, target validation, command policy, logs, intermediate findings, and generated report.}
+\label{fig:architecture}
+\end{figure}
+
+\section{Scanning Workflow}
+The implemented workflow is:
+\begin{enumerate}[leftmargin=*]
+  \item Environment variables configure API key, target, scan description, dry-run, human approval, and timeout.
+  \item Target validation runs before agent startup.
+  \item A timestamped JSON log file is initialized under \code{Logs/}.
+  \item Ammar, Hassan, Kofahi, Rakan, Salah, and Sajed are instantiated.
+  \item Ammar creates a scanning strategy.
+  \item Hassan reviews the strategy.
+  \item Salah applies command safety checks before execution.
+  \item A command can be rejected, dry-run only, require human approval, execute, or time out.
+  \item Hassan reviews output and can request strategy refinement.
+  \item \code{findings.json} is written.
+  \item Sajed generates the report.
+  \item Hassan reviews the report.
+  \item \code{findings_report.md} is saved.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.85cm,
+  flowstep/.style={draw, rounded corners, align=center, minimum width=4.3cm, minimum height=0.65cm, fill=gray!8},
+  decision/.style={draw, diamond, aspect=2.4, align=center, fill=yellow!12},
+  arrow/.style={-{Latex[length=2mm]}, thick}
+]
+\node[flowstep] (env) {Load environment variables};
+\node[flowstep, below=of env] (target) {Validate target scope};
+\node[flowstep, below=of target] (log) {Initialize \code{Logs/} JSON file};
+\node[flowstep, below=of log] (agents) {Instantiate agents};
+\node[flowstep, below=of agents] (strategy) {Ammar generates strategy};
+\node[decision, below=of strategy] (review) {Hassan approves?};
+\node[flowstep, right=2.4cm of review] (revise) {Ammar revises strategy};
+\node[flowstep, below=of review] (policy) {Salah applies command policy};
+\node[decision, below=of policy] (state) {Command state};
+\node[flowstep, below left=0.9cm and 1.1cm of state] (reject) {Reject or dry-run and log};
+\node[flowstep, below right=0.9cm and 1.1cm of state] (run) {Approve, execute, or timeout};
+\node[flowstep, below=2cm of state] (output) {Hassan reviews output};
+\node[decision, below=of output] (sat) {Satisfactory?};
+\node[flowstep, below=of sat] (findings) {Write \code{findings.json}};
+\node[flowstep, below=of findings] (report) {Sajed generates report};
+\node[flowstep, below=of report] (save) {Save \code{findings_report.md}};
+
+\draw[arrow] (env) -- (target);
+\draw[arrow] (target) -- (log);
+\draw[arrow] (log) -- (agents);
+\draw[arrow] (agents) -- (strategy);
+\draw[arrow] (strategy) -- (review);
+\draw[arrow] (review) -- node[right]{yes} (policy);
+\draw[arrow] (review) -- node[above]{no} (revise);
+\draw[arrow] (revise) |- (strategy);
+\draw[arrow] (policy) -- (state);
+\draw[arrow] (state) -- (reject);
+\draw[arrow] (state) -- (run);
+\draw[arrow] (reject) |- (output);
+\draw[arrow] (run) |- (output);
+\draw[arrow] (output) -- (sat);
+\draw[arrow] (sat) -- node[right]{yes} (findings);
+\draw[arrow] (sat) to[bend right=40] node[left]{no} (revise);
+\draw[arrow] (findings) -- (report);
+\draw[arrow] (report) -- (save);
+\end{tikzpicture}}
+\caption{Scanning workflow from environment setup through final report generation.}
+\label{fig:workflow}
+\end{figure}
+
+\section{Implemented Safety Guardrails}
+The implemented Phase 2 controls are intentionally minimal and demo-focused:
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Environment-based configuration}: runtime values come from environment variables and \code{.env.example} documents safe defaults.
+  \item \textbf{Fail-fast API key handling}: missing \code{OPENAI_API_KEY} stops execution before agent startup.
+  \item \textbf{Target validation}: \code{localhost}, \code{127.0.0.1}, and private IPv4 ranges are allowed by default.
+  \item \textbf{Public target rejection}: public targets are rejected by default, including public target references inside command strings.
+  \item \textbf{Command allowlist}: only \code{ping}, \code{nmap}, \code{curl}, \code{nikto}, and \code{whatweb} are allowed for demo commands.
+  \item \textbf{Dangerous command blocklist}: destructive commands, common reverse-shell patterns, \mbox{credential-theft} commands, and \mbox{exploit-payload} tooling are blocked.
+  \item \textbf{\code{DRY_RUN} mode}: commands are printed and logged but not executed.
+  \item \textbf{\code{HUMAN_APPROVAL} mode}: non-dry-run execution requires a \code{y/N} prompt, with No as the default.
+  \item \textbf{Command timeout}: execution uses \code{COMMAND_TIMEOUT_SECONDS}.
+  \item \textbf{Safety event logging}: command safety events are logged as approved, rejected, dry-run only, executed, or timed out.
+  \item \textbf{Kofahi fix command policy}: Kofahi-generated fix commands pass through the same policy.
+  \item \textbf{No \code{shell=True} for Kofahi fixes}: fix commands are split and executed without shell expansion.
+\end{itemize}
+
+These controls reduce classroom demo risk. They do not provide complete sandbox isolation, formal authorization management, or guaranteed exploit prevention.
+
+\section{Security Analysis}
+\small
+\begin{longtable}{L{0.19\linewidth}L{0.25\linewidth}L{0.27\linewidth}L{0.21\linewidth}}
+\caption{Security risk analysis}
+\label{tab:risk-analysis}\\
+\toprule
+\textbf{Risk} & \textbf{Why it matters} & \textbf{Current mitigation} & \textbf{Remaining limitation} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Risk} & \textbf{Why it matters} & \textbf{Current mitigation} & \textbf{Remaining limitation} \\
+\midrule
+\endhead
+AI-generated dangerous commands & LLM-generated shell commands can damage the host or exceed scope. & Command allowlist, dangerous-pattern blocklist, dry-run, human approval. & Parser is simple and not a formal policy engine. \\
+Unauthorized scanning & Scanning public or third-party systems can be illegal and unethical. & Localhost and private IPv4 validation; public command targets rejected. & Authorization records are not represented in code. \\
+Prompt injection from tool output & Tool output can influence later LLM prompts. & Agent review and logging provide visibility. & Output is still passed to LLM agents as text. \\
+API key exposure & API keys are sensitive credentials. & Key is read from environment and not logged by source. & Users must still avoid committing real \code{.env} files. \\
+Sensitive logs & Scan output may include sensitive service or host information. & Logs do not intentionally include API keys. & Logs can still contain sensitive scan evidence. \\
+LLM hallucinated findings & LLMs may overstate or invent conclusions. & Hassan reviews strategy, output, and report. & LLM review is not proof of correctness. \\
+False positives and negatives & Incorrect findings affect security decisions. & Findings are tied to tool output and review loop. & No independent validation layer exists. \\
+No sandbox isolation & Approved commands run on the host when dry-run is disabled. & Lab-only policy, allowlist, and timeout reduce risk. & No container or VM sandbox is implemented. \\
+Manual dependency and tool setup & Missing tools can break the demo. & Python packages are listed in \code{requirements.txt}; README recommends Kali tools. & Scanner binaries still require OS-level installation. \\
+Live demo operational failure & API, tool, or OS issues can interrupt presentation. & Dry-run path and backup plan are documented. & Live execution remains environment-dependent. \\
+\bottomrule
+\end{longtable}
+\normalsize
+
+\section{Comparison with Traditional Vulnerability Scanners}
+\small
+\begin{longtable}{L{0.20\linewidth}L{0.36\linewidth}L{0.36\linewidth}}
+\caption{Traditional scanner comparison}
+\label{tab:scanner-comparison}\\
+\toprule
+\textbf{Dimension} & \textbf{Traditional scanners} & \textbf{This agentic AI scanner} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Dimension} & \textbf{Traditional scanners} & \textbf{This agentic AI scanner} \\
+\midrule
+\endhead
+Workflow model & Fixed scanner templates, plugin runs, or configured scan policies. & Iterative strategy, review, command policy, output review, and report generation. \\
+Configuration style & Structured options and scanner-specific settings. & Environment variables plus natural-language scan description. \\
+Adaptability & Limited to scanner rules and plugins. & Agents can revise strategy based on feedback and output. \\
+Context awareness & Strong for structured scanner evidence, weaker for narrative next-step reasoning. & LLM agents can reason over previous strategy and output, but may hallucinate. \\
+Output interpretation & Usually reports plugin results or command output. & Hassan reviews output and Sajed generates a narrative report. \\
+Evidence quality & Mature scanners often provide repeatable checks. & Evidence depends on external tools and LLM interpretation. \\
+Reliability & Mature tools are generally more predictable. & Proof-of-concept with dependency, API, and LLM reliability limits. \\
+Safety requirements & Requires scope control and safe scan configuration. & Requires stronger guardrails because commands are generated by AI. \\
+Human oversight & Needed for tuning, triage, and remediation decisions. & Required for scope, command approval, and final validation. \\
+\bottomrule
+\end{longtable}
+\normalsize
+
+This project does not replace Nmap, OpenVAS, Nessus, or similar scanners. It orchestrates and reasons around scanning steps while still depending on external tools and human validation.
+
+\section{Demonstration Plan}
+The classroom demonstration should last 5--7 minutes and use \code{DRY_RUN=true} as the primary path. The target should be \code{127.0.0.1}, \code{localhost}, or a private lab target such as DVWA, OWASP Juice Shop, Metasploitable in a private VM, or another explicitly authorized lab host.
+
+The demo should show target validation, command policy, dry-run behavior, logging, and final report generation. Optional controlled execution should occur only in Linux, Kali, or WSL with \code{HUMAN_APPROVAL=true}.
+
+\subsection{PowerShell Demo Commands}
+\begin{lstlisting}[language={},caption={PowerShell dry-run demo setup}]
+python -m pip install -r requirements.txt
+$env:OPENAI_API_KEY="your_api_key_here"
+$env:TARGET_IP="127.0.0.1"
+$env:SCAN_DESCRIPTION="Authorized local vulnerability scan"
+$env:DRY_RUN="true"
+$env:HUMAN_APPROVAL="true"
+$env:COMMAND_TIMEOUT_SECONDS="30"
+python main.py
+\end{lstlisting}
+
+\subsection{Linux, Kali, or WSL Demo Commands}
+\begin{lstlisting}[language={},caption={Linux/Kali/WSL dry-run demo setup}]
+python3 -m pip install -r requirements.txt
+export OPENAI_API_KEY="your_api_key_here"
+export TARGET_IP="127.0.0.1"
+export SCAN_DESCRIPTION="Authorized local vulnerability scan"
+export DRY_RUN="true"
+export HUMAN_APPROVAL="true"
+export COMMAND_TIMEOUT_SECONDS="30"
+python3 main.py
+\end{lstlisting}
+
+\section{Verification and Testing}
+The following checks were performed during Phase 4 and Phase 5:
+\begin{itemize}[leftmargin=*]
+  \item \code{python -m py_compile main.py safety.py Agents/salah.py} passed.
+  \item Missing \code{OPENAI_API_KEY} fails fast with a configuration error.
+  \item Accepted targets were verified: \code{localhost}, \code{127.0.0.1}, and \code{192.168.1.10}.
+  \item Rejected public target behavior was verified with \code{8.8.8.8}.
+  \item Rejected dangerous command behavior was verified with \code{rm -rf /}.
+  \item \code{DRY_RUN} logs \code{dry-run only} and does not execute the command.
+  \item Mermaid/simple diagrams in documentation were checked for basic syntax families.
+  \item Documentation was checked for forbidden claims about sandboxing, public scanning, exploit support, CVE enrichment, and guaranteed validation.
+\end{itemize}
+
+\section{Remaining Limitations}
+\begin{itemize}[leftmargin=*]
+  \item No sandbox isolation is implemented.
+  \item LLM outputs can still be wrong, incomplete, or prompt-injected.
+  \item Findings require human validation.
+  \item Scanner binaries such as \code{nmap}, \code{nikto}, and \code{whatweb} require OS-level installation.
+  \item Live execution should only happen inside an isolated Linux, Kali, or WSL lab.
+  \item The project is not a replacement for a human penetration tester.
+  \item The project is not suitable for unauthorized or public scanning.
+\end{itemize}
+
+\section{Proposed Future Improvements}
+\begin{itemize}[leftmargin=*]
+  \item Add container or VM sandboxing for command execution.
+  \item Replace string command parsing with a structured JSON command schema.
+  \item Add a stronger command parser and policy engine.
+  \item Add evidence-based report validation.
+  \item Add CVE enrichment and severity scoring.
+  \item Add CI checks for safety policy behavior.
+  \item Improve prompt-injection resistant output handling.
+  \item Automate scanner setup checks for lab environments.
+  \item Export final reports to PDF or HTML.
+\end{itemize}
+
+\section{Conclusion}
+The project demonstrates how multi-agent AI can assist vulnerability scanning by coordinating strategy generation, command policy enforcement, output review, and report generation. Its main value is adaptive workflow orchestration around established security tools. Its main security lesson is that AI-driven command execution is high risk and requires strict guardrails, target scope control, human approval, and careful logging. The implemented safety controls make the project suitable for a dry-run classroom demonstration, not unrestricted real-world scanning.
+
+\appendix
+\section{Demo Commands}
+See the command listings in Section 9. The recommended classroom path is \code{DRY_RUN=true} against \code{127.0.0.1} or another authorized local/private lab target.
+
+\section{Safety Policy Summary}
+The command policy allows \code{ping}, \code{nmap}, \code{curl}, \code{nikto}, and \code{whatweb}. It blocks destructive commands, shell control operators, reverse-shell patterns, \mbox{credential-theft} tooling, exploit payload tooling, and public target references. Target validation allows \code{localhost}, \code{127.0.0.1}, and private IPv4 ranges by default.
+
+\section{Q\&A Preparation Summary}
+\begin{description}[leftmargin=!,labelwidth=0.34\linewidth]
+  \item[Why multiple agents?] The system separates strategy generation, review, execution, monitoring, error handling, and report generation. This makes each role easier to explain and audit.
+  \item[Is AI command execution safe?] Not by itself. The project uses allowlists, blocklists, dry-run mode, human approval, target validation, and timeouts, but command execution still requires a controlled lab.
+  \item[How is unauthorized scanning prevented?] The target validator allows only \code{localhost}, \code{127.0.0.1}, and private IPv4 ranges by default. Public target references inside command strings are also rejected.
+  \item[Why is dry-run important?] Dry-run mode logs and displays generated commands without executing them. This is the safest classroom demonstration path.
+  \item[Why is sandboxing still needed?] When dry-run is disabled, approved commands still run on the host. A container or VM sandbox would reduce impact if a command behaves unexpectedly.
+  \item[Does this replace Nmap, Nessus, or OpenVAS?] No. The system orchestrates and reasons around scanner commands, but it still depends on external tools and human validation.
+\end{description}
+
+\section{Mermaid Diagram Source}
+The LaTeX report renders the diagrams with TikZ. The equivalent Mermaid sources below are kept for Markdown-based documentation and review.
+
+\begin{lstlisting}[language={},caption={Mermaid source for the architecture diagram}]
+flowchart TD
+    U[Security Analyst] --> M[main.py Orchestrator]
+    M --> V[safety.py Target Validation]
+    V --> A[Ammar Strategy Agent]
+    A --> H[Hassan Reviewer]
+    H --> S[Salah Execution Agent]
+    S --> P[safety.py Command Policy]
+    P --> X[Command Execution / Dry Run]
+    X --> L[Logs]
+    X --> F[findings.json]
+    F --> J[Sajed Report Generator]
+    J --> R[findings_report.md]
+    S -.-> K[Kofahi Error Handler]
+    S -.-> O[Rakan Output Monitor]
+\end{lstlisting}
+
+\begin{lstlisting}[language={},caption={Mermaid source for the scanning workflow diagram}]
+flowchart TD
+    E[Load environment variables] --> T[Validate target scope]
+    T --> L[Initialize Logs JSON file]
+    L --> I[Instantiate agents]
+    I --> A[Ammar generates strategy]
+    A --> H{Hassan approves?}
+    H -->|No| A2[Ammar revises strategy]
+    A2 --> H
+    H -->|Yes| S[Salah applies command policy]
+    S --> C{Command state}
+    C -->|Rejected or dry-run| R[Log safety decision]
+    C -->|Approved| X[Execute or timeout]
+    R --> O[Hassan reviews output]
+    X --> O
+    O --> Q{Satisfactory?}
+    Q -->|No| A
+    Q -->|Yes| F[Write findings.json]
+    F --> G[Sajed generates report]
+    G --> M[Save findings_report.md]
+\end{lstlisting}
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
